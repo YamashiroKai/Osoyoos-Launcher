@@ -742,13 +742,13 @@ namespace ToolkitLauncher
     // (General_101)Please test before disabling 
     public class ProfileIndexViewModel : INotifyPropertyChanged
     {
-        public ProfileIndexViewModel()
+        public ProfileIndexViewModel(int? preferredIndex = null)
         {
             int default_index = 0;
             if (Settings.Default.set_profile >= 0 && MainWindow.profile_mapping.Count > Settings.Default.set_profile)
                 default_index = Settings.Default.set_profile;
 
-            SelectedProfileIndex = default_index;
+            SelectedProfileIndex = preferredIndex ?? default_index;
         }
         private int _SelectedProfileIndex;
         public int SelectedProfileIndex

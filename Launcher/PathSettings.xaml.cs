@@ -337,6 +337,7 @@ namespace ToolkitLauncher
         {
             ToolkitProfiles.ProfileSettingsLauncher settings = new()
             {
+                ProfileId = ToolkitProfiles.SettingsList[profile_index].ProfileId,
                 ProfileName = profile_name.Text,
                 ToolPath = tool_path.Text,
                 ToolFastPath = tool_fast_path.Text,

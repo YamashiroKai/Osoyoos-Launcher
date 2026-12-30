@@ -116,7 +116,7 @@
                         <ColumnDefinition Width="5"/>
                     </Grid.ColumnDefinitions>
                     <Grid Grid.Column="1" Grid.Row="1">
-                        <TabControl TabStripPlacement="Left" Background="{DynamicResource TabControlPrimaryColor}" BorderBrush="{DynamicResource TabControlSecondaryColor}">
+                        <TabControl x:Name="task_tabs" TabStripPlacement="Left" Background="{DynamicResource TabControlPrimaryColor}" BorderBrush="{DynamicResource TabControlSecondaryColor}">
                             <TabControl.Resources>
                                 <Style TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
                                     <Setter Property="Margin" Value="0,0,0,0"/>

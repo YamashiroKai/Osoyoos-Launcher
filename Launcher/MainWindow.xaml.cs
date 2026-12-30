@@ -806,10 +806,14 @@ namespace ToolkitLauncher
             }
 
             InitializeComponent();
+            instance_value.Text = Environment.ProcessorCount.ToString();
+            InitializeSession();
+            InitializeSidecarTagTypes();
             UpdateToolkitStatus();
             theme.SelectedIndex = Settings.Default.set_theme;
-            instance_value.Text = Environment.ProcessorCount.ToString();
-            DataContext = new ProfileIndexViewModel();
+            int preferredIndex = FindSessionProfileIndex(sessionSettings.SelectedProfileId);
+            DataContext = new ProfileIndexViewModel(preferredIndex >= 0 ? preferredIndex : null);
+            QueueSessionRestore();
             AddHandler(Hyperlink.RequestNavigateEvent,
     new RequestNavigateEventHandler(RequestNavigateHandler));
         }
@@ -829,6 +833,7 @@ namespace ToolkitLauncher
             Settings.Default.set_profile = last_index;
             Settings.Default.set_theme = theme.SelectedIndex;
             Settings.Default.Save();
+            SaveSession();
         }
 
         private static ToolkitBase CreateToolkitFromProfile(ToolkitProfiles.ProfileSettingsLauncher profile)
@@ -886,11 +891,21 @@ namespace ToolkitLauncher
             return toolkit;
         }
 
+        private int FindSessionProfileIndex(Guid? profileId)
+        {
+            if (!profileId.HasValue)
+                return -1;
+            for (int i = 0; i < toolkit_selection.Items.Count; i++)
+                if (toolkit_selection.Items[i] is ComboBoxItem item && item.Tag is Guid id && id == profileId)
+                    return i;
+            return -1;
+        }
+
         private void UpdateToolkitStatus()
         {
             int current_index = toolkit_selection.SelectedIndex;
-            int light_quality_level_index = light_quality_level.SelectedIndex;
-            int class_dropdown_index = class_dropdown.SelectedIndex;
+            Guid? currentProfile = SelectedSessionProfile;
+            restoringSession = true;
             toolkits.Clear(); // num0005: actually clear this, don't just think about it!
             toolkit_selection.Items.Clear();
             profile_mapping.Clear();
@@ -903,7 +918,7 @@ namespace ToolkitLauncher
                 if (current_toolkit.IsEnabled())
                 {
                     profile_mapping.Add(i);
-                    toolkit_selection.Items.Add(new ComboBoxItem { Content = current_profile.ProfileName });
+                    toolkit_selection.Items.Add(new ComboBoxItem { Content = current_profile.ProfileName, Tag = current_profile.ProfileId });
                     toolkits.Add(current_toolkit);
 
                     is_any_toolkit_enabled = true;
@@ -917,44 +932,16 @@ namespace ToolkitLauncher
             tasks_box.IsEnabled = is_any_toolkit_enabled;
             if (current_index >= 0)
             {
-                //Checking that the last index used isn't a negative value
-                if (profile_mapping.Count <= current_index)
-                {
-                    //Checking that the last index used isn't equal or greater to the list count.
-                    //Since Comboboxes are zero indexed the count should always be greater
-                    toolkit_selection.SelectedIndex = profile_mapping.Count - 1;
-                }
-                else
-                {
-                    //Last index used was still within a valid range
-                    //Set the value since comboboxes were cleared
-                    toolkit_selection.SelectedIndex = current_index;
-                }
+                int existingIndex = FindSessionProfileIndex(currentProfile);
+                toolkit_selection.SelectedIndex = existingIndex >= 0 ? existingIndex :
+                    Math.Min(current_index, profile_mapping.Count - 1);
+            }
+            else if (sessionInitialized && DataContext != null && is_any_toolkit_enabled)
+            {
+                toolkit_selection.SelectedIndex = 0;
             }
 
-            if (light_quality_level_index >= 0)
-            {
-                if (light_quality_level.Items.Count <= light_quality_level_index)
-                {
-                    light_quality_level.SelectedIndex = light_quality_level.Items.Count - 1;
-                }
-                else
-                {
-                    light_quality_level.SelectedIndex = light_quality_level_index;
-                }
-            }
-
-            if (class_dropdown_index >= 0)
-            {
-                if (class_dropdown.Items.Count <= class_dropdown_index)
-                {
-                    class_dropdown.SelectedIndex = class_dropdown.Items.Count - 1;
-                }
-                else
-                {
-                    class_dropdown.SelectedIndex = class_dropdown_index;
-                }
-            }
+            QueueSessionRestore();
 
             if (!is_any_toolkit_enabled)
                 MessageBox.Show("No valid profiles were found, please set one in \"toolkit profiles\" to proceed", "No valid profiles!", MessageBoxButton.OK);
@@ -1498,6 +1485,7 @@ namespace ToolkitLauncher
 
         private void toolkit_profiles_Click(object sender, RoutedEventArgs e)
         {
+            SaveSession();
             var dialog = new PathSettings();
             dialog.ShowDialog();
             UpdateToolkitStatus();
@@ -1537,8 +1525,9 @@ namespace ToolkitLauncher
 
         private void toolkit_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            light_quality_level.SelectedIndex = 0;
-            class_dropdown.SelectedIndex = 0;
+            if (toolkit_selection != null && toolkit_selection.SelectedIndex >= 0)
+                profile_index = toolkit_selection.SelectedIndex;
+            QueueSessionRestore();
         }
 
         private void string_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1558,7 +1547,10 @@ namespace ToolkitLauncher
         {
 
             lightmapConfig = new(Path.Join(toolkit.BaseDirectory, "custom_lightmap_quality.conf"));
-            LightmapSetUI();
+            restoringSession = true;
+            try { LightmapSetUI(); }
+            finally { restoringSession = false; }
+            RestoreLightmapDraft();
         }
 
         private void lightmap_save_Click(object sender, RoutedEventArgs e)
@@ -1596,6 +1588,11 @@ namespace ToolkitLauncher
 
             if (!lightmapConfig.Save())
                 MessageBox.Show($"Failed to save config to \"{lightmapConfig.Path}\". Check file system permissions!", "Error!");
+            else if (CurrentSession() is { } state)
+            {
+                state.LightmapDraft.Clear();
+                ScheduleSessionSave();
+            }
         }
 
         private (string ext, string fbxFileName, string outputFileName)? PromptForFBXPaths(string title_string, string filter_string)
@@ -1829,7 +1826,7 @@ namespace ToolkitLauncher
             process.Start();
         }
 
-        private async void GenerateXML(object sender, RoutedEventArgs e)
+        private void InitializeSidecarTagTypes()
         {
             TagTypes.Clear();
             TagTypes.Add(biped);
@@ -1844,7 +1841,10 @@ namespace ToolkitLauncher
             TagTypes.Add(scenery);
             TagTypes.Add(vehicle);
             TagTypes.Add(weapon);
+        }
 
+        private async void GenerateXML(object sender, RoutedEventArgs e)
+        {
             HRToolkit tool = toolkit as HRToolkit;
 
             if (generate_sidecar.IsChecked == true)
@@ -2601,59 +2601,27 @@ readonly FilePicker.Options xmlOptions = FilePicker.Options.FolderSelect(
             }
         }
 
+        private void UpdateSidecarOptions()
+        {
+            if (asset_type == null || createDirectories == null ||
+                import_sidecar == null || fbx_to_gr2 == null)
+                return;
+
+            bool canGenerate = import_sidecar.IsChecked != true && fbx_to_gr2.IsChecked != true;
+            asset_type.IsEnabled = canGenerate;
+            createDirectories.IsEnabled = canGenerate;
+            foreach (CheckBox control in TagTypes)
+                control.IsEnabled = canGenerate && asset_type.SelectedIndex == 0;
+        }
+
         private void asset_type_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (asset_type.SelectedIndex > 0)
-            {
-                foreach (CheckBox c in TagTypes)
-                    c.IsEnabled = false;
-            }
-            else if (asset_type.SelectedIndex == 0)
-            {
-                try
-                {
-                    foreach (CheckBox c in TagTypes)
-                        c.IsEnabled = true;
-                }
-                catch (Exception)
-                {
-
-                }
-            }
+            UpdateSidecarOptions();
         }
 
         private void radioSelectionChanged(object sender, RoutedEventArgs e)
         {
-            try
-            {
-                if (import_sidecar.IsChecked == true || fbx_to_gr2.IsChecked == true)
-                {
-                    foreach (CheckBox c in TagTypes)
-                        c.IsEnabled = false;
-
-                    asset_type.IsEnabled = false;
-                    createDirectories.IsEnabled = false;
-                }
-                else
-                {
-                    try
-                    {
-                        foreach (CheckBox c in TagTypes)
-                            c.IsEnabled = true;
-
-                        asset_type.IsEnabled = true;
-                        createDirectories.IsEnabled = true;
-                    }
-                    catch (Exception)
-                    {
-
-                    }
-                }
-            }
-            catch (Exception)
-            {
-
-            }
+            UpdateSidecarOptions();
         }
 
         private async void convert_model_from_fbx_to_gr2_Click(object sender, RoutedEventArgs e)
@@ -2692,28 +2660,21 @@ readonly FilePicker.Options xmlOptions = FilePicker.Options.FolderSelect(
 
         private void xml_path_TextChanged(object sender, TextChangedEventArgs e)
         {
-            bool tag_dir = false;
-            bool is_file = false;
-            default_path = get_default_path("", tag_dir, is_file);
+            UpdateSidecarPath();
+        }
 
-            try
-            {
-                dataPath = xml_path.Text.ToLower();
-                fullPath = "";
-                fullPath = default_path + "\\" + dataPath;
-                textBlockImport.Visibility = Visibility.Hidden;
-                if (xml_path.Text == "" || xml_path.Text == " ")
-                    textBlockImport.Visibility = Visibility.Visible;
-                string[] tmp = dataPath.Split('\\');
-                if (tmp.Length > 1)
-                    assetName = tmp.Last().ToString();
-                else
-                    assetName = dataPath;
-            }
-            catch (Exception)
-            {
+        private void UpdateSidecarPath()
+        {
+            if (toolkit_selection == null || toolkit_selection.SelectedIndex < 0 ||
+                toolkit_selection.SelectedIndex >= toolkits.Count || xml_path == null || textBlockImport == null)
+                return;
 
-            }
+            default_path = get_default_path("", tag_dir: false, is_file: false);
+            dataPath = xml_path.Text.ToLower();
+            fullPath = Path.Join(default_path, dataPath);
+            textBlockImport.Visibility = string.IsNullOrWhiteSpace(xml_path.Text) ?
+                Visibility.Visible : Visibility.Hidden;
+            assetName = dataPath.Split('\\').Last();
         }
 
         private void browse_extract_tag_Click(object sender, RoutedEventArgs e)

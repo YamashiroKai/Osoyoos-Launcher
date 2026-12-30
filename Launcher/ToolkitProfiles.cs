@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -54,6 +55,16 @@ namespace ToolkitLauncher
 #nullable enable
         public class ProfileSettingsLauncher
         {
+            [JsonPropertyName("profile_id")]
+            public Guid ProfileId { get; set; }
+
+            public ProfileSettingsLauncher Duplicate()
+            {
+                var copy = (ProfileSettingsLauncher)MemberwiseClone();
+                copy.ProfileId = Guid.NewGuid();
+                return copy;
+            }
+
             [JsonPropertyName("profile_name")]
             public string ProfileName { get; set; } = "unnamed";
 
@@ -257,6 +268,23 @@ namespace ToolkitLauncher
                     string jsonString = File.ReadAllText(file_path);
                     _SettingsList = JsonSerializer.Deserialize<List<ProfileSettingsLauncher>>(jsonString, options);
                     _SettingsList.ForEach(x => x.Upgrade());
+                    var ids = new HashSet<Guid>();
+                    bool migrated = false;
+                    foreach (var profile in _SettingsList)
+                    {
+                        if (profile.ProfileId == Guid.Empty || !ids.Add(profile.ProfileId))
+                        {
+                            profile.ProfileId = Guid.NewGuid();
+                            ids.Add(profile.ProfileId);
+                            migrated = true;
+                        }
+                    }
+                    if (migrated)
+                    {
+                        try { Save(); }
+                        catch (IOException ex) { Trace.WriteLine(ex); }
+                        catch (UnauthorizedAccessException ex) { Trace.WriteLine(ex); }
+                    }
 
                 }
                 catch (JsonException)
@@ -290,7 +318,7 @@ namespace ToolkitLauncher
 
         public static void SetProfile(int index, int duplicate_index)
         {
-            SettingsList[duplicate_index] = SettingsList[index];
+            SettingsList[duplicate_index] = SettingsList[index].Duplicate();
         }
 
         public static ProfileSettingsLauncher GetProfile(int index)
@@ -303,6 +331,7 @@ namespace ToolkitLauncher
             int count = _SettingsList.Count;
             var profile = new ProfileSettingsLauncher
             {
+                ProfileId = Guid.NewGuid(),
                 ProfileName = String.Format("Profile {0}", count),
                 IsAlternativeBuild = false,
             };
@@ -317,7 +346,17 @@ namespace ToolkitLauncher
 
             Directory.CreateDirectory(App.OsoyoosSavePath);
 
-            File.WriteAllText(file_path, json_string);
+            // A profile ID migration must not corrupt existing profiles if writing is interrupted.
+            string temporary_path = file_path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary_path, json_string);
+                File.Move(temporary_path, file_path, overwrite: true);
+            }
+            finally
+            {
+                File.Delete(temporary_path);
+            }
         }
     }
 }

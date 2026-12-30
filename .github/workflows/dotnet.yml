@@ -37,6 +37,8 @@ jobs:
       run: dotnet build .\Launcher\ToolkitLauncher.csproj --configuration Release --no-restore
     - name: Test
       run: dotnet test .\Launcher\ToolkitLauncher.csproj --no-restore --verbosity normal
+    - name: Test session persistence
+      run: dotnet run --project Tests/SessionPersistence/SessionPersistence.csproj --configuration Release
     - name: Publish
       run: dotnet publish .\Launcher\ToolkitLauncher.csproj -c Release -r win-x64 -P:PublishSingleFile=true -p:PublishTrimmed=false --self-contained false
     - name: Upload artifact

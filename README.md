@@ -42,6 +42,19 @@ Launcher can do the following:
 1. Download and run the launcher executable [from Github releases](https://github.com/num0005/Osoyoos-Launcher/releases).
 2. Use the setup dialog and/or profile wizard to setup the paths for all toolkits you wish to use.
 
+## Remembered session
+
+The launcher remembers task inputs, options, selected tabs, command history and
+tag extraction lists separately for each toolkit profile. Settings are saved
+automatically and restored when a profile is selected or the launcher is reopened.
+
+Session data is stored in `%APPDATA%\Osoyoos\Session.JSON`, separately from
+toolkit profiles in `Settings.JSON`. Missing or invalid session settings fall
+back to defaults; invalid session files are backed up where possible.
+Deleting Session.JSON while the launcher is closed resets remembered inputs
+without deleting toolkit profiles. Custom lightmap edits are remembered as drafts
+until explicitly saved to the toolkit's lightmap config.
+
 ## Non-free content warning
 The reference managedblam assembly is not covered by the MIT license and is instead covered by the MCC EULA and/or the fair dealing/fair use exemption. This reference assembly is automatically generated from the public interface of a closed source binary and contains no executable code and is only used for the purpose of interoperability.
 
